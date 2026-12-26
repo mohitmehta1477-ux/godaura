@@ -1,0 +1,28 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useSettings } from "@/lib/settings";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "sonner";
+
+const statuses = ["requested", "approved", "rejected", "pickup_scheduled", "received", "refunded", "exchanged", "closed"];
+export function AfterSalesManager() {
+  const qc = useQueryClient(); const settings = useSettings();
+  const [policies, setPolicies] = useState<{ return_policy: string; exchange_policy: string } | null>(null);
+  const [busy, setBusy] = useState(false); const [filter, setFilter] = useState("all");
+  const { data: requests = [], error, isLoading } = useQuery({ queryKey: ["admin-order-requests"], queryFn: async () => { const { data, error } = await supabase.from("order_requests").select("*, orders(customer_name)").order("created_at", { ascending: false }); if (error) throw error; return data ?? []; } });
+  const values = policies ?? { return_policy: settings("return_policy"), exchange_policy: settings("exchange_policy") };
+  async function savePolicies(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true);
+    try { const { error } = await supabase.from("site_settings").upsert(Object.entries(values).map(([key, value]) => ({ key, value, updated_at: new Date().toISOString() }))); if (error) throw error; await qc.invalidateQueries({ queryKey: ["site-settings"] }); toast.success("Policy saved"); }
+    catch(e) { toast.error(e instanceof Error ? e.message : "Could not save policy"); } finally { setBusy(false); }
+  }
+  return <div className="space-y-10"><section><h2 className="text-2xl">Returns & exchanges</h2><div className="my-4 flex gap-2">{["all", "return", "exchange"].map(k => <Button key={k} variant={filter === k ? "default" : "outline"} onClick={() => setFilter(k)} className="capitalize">{k}</Button>)}</div>{isLoading && <p>Loading…</p>}{error && <p role="alert" className="text-destructive">{error.message}</p>}{!isLoading && !error && requests.length === 0 && <p className="text-sm text-muted-foreground">No requests yet.</p>}<div className="space-y-4">{requests.filter(r => filter === "all" || r.kind === filter).map(r => <RequestEditor key={`${r.id}-${r.updated_at}`} request={r} />)}</div></section><form onSubmit={savePolicies} className="max-w-3xl space-y-4 border-t border-border pt-8"><h2 className="text-2xl">Return & exchange policy</h2>{(["return_policy", "exchange_policy"] as const).map(key => <div key={key} className="space-y-2"><Label htmlFor={key}>{key === "return_policy" ? "Return policy" : "Exchange policy"}</Label><Textarea id={key} rows={6} required maxLength={10000} value={values[key]} onChange={e => setPolicies({ ...values, [key]: e.target.value })} /></div>)}<Button disabled={busy}>Save policy</Button></form></div>;
+}
+type RequestRow = { id: string; order_id: string; kind: string; reason: string; status: string; customer_update: string; admin_notes: string; created_at: string; orders: { customer_name: string } | null };
+function RequestEditor({ request: r }: { request: RequestRow }) {
+  const qc = useQueryClient(); const [status, setStatus] = useState(r.status); const [update, setUpdate] = useState(r.customer_update); const [notes, setNotes] = useState(r.admin_notes); const [busy, setBusy] = useState(false);
+  return <form className="space-y-4 border border-border bg-card p-4 sm:p-5" onSubmit={async e => { e.preventDefault(); setBusy(true); try { const { data, error } = await supabase.from("order_requests").update({ status, customer_update: update, admin_notes: notes, updated_at: new Date().toISOString() }).eq("id", r.id).select("id").single(); if (error || !data) throw error ?? new Error("Request was not updated"); await qc.invalidateQueries({ queryKey: ["admin-order-requests"] }); await qc.invalidateQueries({ queryKey: ["track-order", r.order_id] }); toast.success("Request updated"); } catch(e) { toast.error(e instanceof Error ? e.message : "Could not update request"); } finally { setBusy(false); } }}><div className="flex flex-wrap justify-between gap-2"><p className="font-medium capitalize">{r.orders?.customer_name ?? "Customer"} · {r.kind}</p><span className="text-xs text-muted-foreground">{new Date(r.created_at).toLocaleDateString("en-IN")}</span></div><p className="break-all text-xs">Order: {r.order_id}</p><p className="text-sm">{r.reason}</p><div className="grid gap-4 md:grid-cols-2"><div className="space-y-2"><Label htmlFor={`status-${r.id}`}>Request status</Label><select id={`status-${r.id}`} className="h-10 w-full border border-input bg-background px-3 text-sm" value={status} onChange={e => setStatus(e.target.value)}>{statuses.map(s => <option key={s} value={s}>{s.replaceAll("_", " ")}</option>)}</select></div><div className="space-y-2"><Label htmlFor={`update-${r.id}`}>Customer update (visible in tracking)</Label><Textarea id={`update-${r.id}`} maxLength={2000} value={update} onChange={e => setUpdate(e.target.value)} /></div><div className="space-y-2 md:col-span-2"><Label htmlFor={`notes-${r.id}`}>Internal notes</Label><Textarea id={`notes-${r.id}`} maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></div></div><Button disabled={busy}>Save request</Button></form>;
+}

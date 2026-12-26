@@ -1,0 +1,16 @@
+# Generated output and dependencies
+node_modules/
+.output/
+dist/
+.tanstack/
+.nitro/
+.wrangler/
+
+# Private configuration and uploaded photos must not enter GitHub
+.env
+.env.*
+!.env.example
+.dev.vars
+*.local
+*.log
+uploads/
